@@ -1,0 +1,124 @@
+name: Build Face Check APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "face-check-main.zip"
+      - ".github/workflows/build-apk.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract face-check-main.zip
+        run: |
+          set -e
+
+          echo "Checking ZIP..."
+          ls -lah
+
+          if [ ! -f "face-check-main.zip" ]; then
+            echo "ERROR: face-check-main.zip not found!"
+            exit 1
+          fi
+
+          rm -rf web
+
+          mkdir web
+
+          unzip -o "face-check-main.zip" -d web
+
+          echo "Extracted files:"
+          find web -maxdepth 4 -type f -print
+
+      - name: Prepare Web App
+        run: |
+          set -e
+
+          if [ ! -f "web/face-check-main/index.html" ]; then
+            echo "ERROR: index.html not found!"
+            exit 1
+          fi
+
+          rm -rf webapp
+          mkdir webapp
+
+          cp -R web/face-check-main/. webapp/
+
+          echo "Web app:"
+          find webapp -maxdepth 2 -type f -print
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Capacitor
+        run: |
+          npm init -y
+          npm install @capacitor/core@6.2.1 @capacitor/cli@6.2.1 @capacitor/android@6.2.1
+
+      - name: Create Capacitor config
+        run: |
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.digitalseva.facecheck",
+            "appName": "Face Check",
+            "webDir": "webapp",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          EOF
+
+      - name: Add Android
+        run: |
+          npx cap add android
+
+      - name: Copy Web App
+        run: |
+          npx cap copy android
+
+      - name: Add Camera Permission
+        run: |
+          python3 - <<'PY'
+          path = "android/app/src/main/AndroidManifest.xml"
+
+          with open(path, "r") as f:
+              content = f.read()
+
+          permission = '<uses-permission android:name="android.permission.CAMERA" />'
+
+          if permission not in content:
+              content = content.replace(
+                  '<application',
+                  permission + '\n    <application',
+                  1
+              )
+
+          with open(path, "w") as f:
+              f.write(content)
+          PY
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Face-Check-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
